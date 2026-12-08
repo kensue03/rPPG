@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 비접촉 헬스케어 스캐너 (rPPG 체험)</title>
+  <!-- MediaPipe Face Detection (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --accent: #10b981;
+      --danger: #ef4444;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #e2e8f0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+    }
+
+    header {
+      width: 100%;
+      max-width: 1100px;
+      background: var(--card);
+      border-radius: 16px;
+      padding: 18px 28px;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.04);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      border: 1px solid var(--border);
+    }
+
+    .title-group h1 {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .title-group p {
+      font-size: 0.95rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .badge {
+      background: #eff6ff;
+      color: var(--primary);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      border: 1px solid #bfdbfe;
+    }
+
+    .main-grid {
+      width: 100%;
+      max-width: 1100px;
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 20px;
+    }
+
+    @media (max-width: 900px) {
+      .main-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.04);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .card-title {
+      font-size: 1.1rem;
+      font-weight: 700;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .video-wrapper {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #0f172a;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    video {
+      display: none;
+    }
+
+    canvas#outputCanvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* 거울 모드 */
+    }
+
+    .overlay-status {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--danger);
+    }
+
+    .dot.active {
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+    }
+
+    .controls {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    button {
+      flex: 1;
+      padding: 14px;
+      border: none;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .btn-start {
+      background: var(--primary);
+      color: white;
+    }
+
+    .btn-start:hover:not(:disabled) {
+      background: var(--primary-dark);
+    }
+
+    .btn-start:disabled {
+      background: #94a3b8;
+      cursor: not-allowed;
+    }
+
+    .btn-reset {
+      background: #e2e8f0;
+      color: var(--text);
+      flex: 0.45;
+    }
+
+    .btn-reset:hover {
+      background: #cbd5e1;
+    }
+
+    /* 우측 패널 */
+    .bpm-box {
+      background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+      border: 1px solid #dbeafe;
+      border-radius: 14px;
+      padding: 20px;
+      text-align: center;
+      margin-bottom: 16px;
+    }
+
+    .bpm-label {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .bpm-value {
+      font-size: 3.4rem;
+      font-weight: 900;
+      color: var(--primary);
+      line-height: 1.1;
+      margin: 6px 0;
+    }
+
+    .bpm-unit {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .progress-bar-bg {
+      width: 100%;
+      height: 10px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 10px;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.2s;
+    }
+
+    .wave-box {
+      margin-bottom: 16px;
+    }
+
+    canvas#waveCanvas {
+      width: 100%;
+      height: 120px;
+      background: #0f172a;
+      border-radius: 10px;
+      display: block;
+    }
+
+    .principle-box {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px;
+      font-size: 0.9rem;
+      line-height: 1.55;
+      margin-top: auto;
+    }
+
+    .principle-box strong {
+      color: var(--primary);
+    }
+
+    .result-feedback {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #fefce8;
+      border: 1px solid #fef08a;
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: #854d0e;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="title-group">
+      <h1>🩺 AI 비접촉 생체 신호 스캐너 (rPPG)</h1>
+      <p>카메라로 얼굴 피부 속 미세한 혈액 색깔 변화를 읽어 심박수를 찾아냅니다.</p>
+    </div>
+    <span class="badge">광주광역시교육청AI교육원 스마트 헬스케어</span>
+  </header>
+
+  <div class="main-grid">
+    <!-- 좌측: 카메라 및 얼굴 ROI 시각화 -->
+    <div class="card">
+      <div class="card-title">
+        <span>1. AI 혈류 감지 영역 (이마·양 볼 스캔)</span>
+        <span id="qualityText" style="font-size: 0.85rem; color: var(--muted);">카메라 대기 중</span>
+      </div>
+      <div class="video-wrapper">
+        <video id="inputVideo" playsinline></video>
+        <canvas id="outputCanvas" width="640" height="480"></canvas>
+        <div class="overlay-status">
+          <div id="statusDot" class="dot"></div>
+          <span id="statusLabel">얼굴을 화면 중앙에 맞춰주세요</span>
+        </div>
+      </div>
+      <div class="controls">
+        <button id="startBtn" class="btn-start">▶ 15초 심박수 측정 시작</button>
+        <button id="resetBtn" class="btn-reset">초기화</button>
+      </div>
+    </div>
+
+    <!-- 우측: 파형 그래프 및 심박수 결과 -->
+    <div class="card">
+      <div class="card-title">
+        <span>2. 실시간 혈류 맥박 파형 & AI 분석</span>
+        <span id="timerText" style="font-size: 0.9rem; color: var(--primary); font-weight: 700;">0 / 15초</span>
+      </div>
+
+      <div class="bpm-box">
+        <div class="bpm-label">AI 추정 심박수 (1분당 심장 박동 수)</div>
+        <div>
+          <span id="bpmDisplay" class="bpm-value">--</span>
+          <span class="bpm-unit">BPM</span>
+        </div>
+        <div class="progress-bar-bg">
+          <div id="progressBar" class="progress-bar-fill"></div>
+        </div>
+        <div id="feedbackBox" class="result-feedback"></div>
+      </div>
+
+      <div class="wave-box">
+        <div style="font-size: 0.85rem; font-weight: 700; color: var(--muted); margin-bottom: 6px;">
+          📈 피부 반사광(Green 채널) 미세 진동 그래프
+        </div>
+        <canvas id="waveCanvas" width="450" height="120"></canvas>
+      </div>
+
+      <div class="principle-box">
+        <strong>💡 AI는 어떻게 카메라만으로 심박수를 알까요?</strong><br />
+        심장이 뛸 때마다 얼굴의 모세혈관에 피가 몰리면서 피부 색깔이 눈에는 보이지 않을 만큼 미세하게 변합니다. AI는 <strong>이마와 볼 영역의 초록색(Green) 빛 반사량 변화</strong>를 추적해 맥박 그래프를 그려냅니다.
+      </div>
+    </div>
+  </div>
+
+  <!-- 숨겨진 신호 추출용 캔버스 -->
+  <canvas id="procCanvas" width="640" height="480" style="display:none;"></canvas>
+
+  <script>
+    const videoEl = document.getElementById('inputVideo');
+    const outCanvas = document.getElementById('outputCanvas');
+    const outCtx = outCanvas.getContext('2d');
+    const procCanvas = document.getElementById('procCanvas');
+    const procCtx = procCanvas.getContext('2d', { willReadFrequently: true });
+    const waveCanvas = document.getElementById('waveCanvas');
+    const waveCtx = waveCanvas.getContext('2d');
+
+    const startBtn = document.getElementById('startBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const statusDot = document.getElementById('statusDot');
+    const statusLabel = document.getElementById('statusLabel');
+    const qualityText = document.getElementById('qualityText');
+    const bpmDisplay = document.getElementById('bpmDisplay');
+    const timerText = document.getElementById('timerText');
+    const progressBar = document.getElementById('progressBar');
+    const feedbackBox = document.getElementById('feedbackBox');
+
+    let isMeasuring = false;
+    let measureStartTime = 0;
+    const MEASURE_DURATION = 15000; // 15초 측정
+    let signalBuffer = []; // { time, value }
+    let waveDisplayBuffer = new Array(120).fill(0);
+    let faceDetected = false;
+    let bpmHistory = [];
+
+    // MediaPipe Face Detection 설정
+    const faceDetection = new FaceDetection({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`
+    });
+    faceDetection.setOptions({
+      model: 'short',
+      minDetectionConfidence: 0.6
+    });
+
+    faceDetection.onResults(onFaceResults);
+
+    // 웹캠 시작
+    const camera = new Camera(videoEl, {
+      onFrame: async () => {
+        await faceDetection.send({ image: videoEl });
+      },
+      width: 640,
+      height: 480
+    });
+    camera.start();
+
+    function onFaceResults(results) {
+      const w = outCanvas.width;
+      const h = outCanvas.height;
+
+      outCtx.save();
+      outCtx.clearRect(0, 0, w, h);
+      outCtx.drawImage(results.image, 0, 0, w, h);
+
+      // 원본 프레임 픽셀 분석용 복사
+      procCtx.drawImage(results.image, 0, 0, w, h);
+
+      if (results.detections && results.detections.length > 0) {
+        faceDetected = true;
+        const box = results.detections[0].boundingBox;
+        const fx = (box.xCenter - box.width / 2) * w;
+        const fy = (box.yCenter - box.height / 2) * h;
+        const fw = box.width * w;
+        const fh = box.height * h;
+
+        // 얼굴 전체 테두리
+        outCtx.strokeStyle = 'rgba(59, 130, 246, 0.8)';
+        outCtx.lineWidth = 2;
+        outCtx.strokeRect(fx, fy, fw, fh);
+
+        // ROI 1: 이마 영역 (Forehead)
+        const forehead = {
+          x: fx + fw * 0.28,
+          y: fy + fh * 0.12,
+          w: fw * 0.44,
+          h: fh * 0.16
+        };
+
+        // ROI 2: 왼쪽 볼 (Left Cheek)
+        const leftCheek = {
+          x: fx + fw * 0.16,
+          y: fy + fh * 0.52,
+          w: fw * 0.22,
+          h: fh * 0.18
+        };
+
+        // ROI 3: 오른쪽 볼 (Right Cheek)
+        const rightCheek = {
+          x: fx + fw * 0.62,
+          y: fy + fh * 0.52,
+          w: fw * 0.22,
+          h: fh * 0.18
+        };
+
+        drawRoiBox(forehead, '이마 혈류 ROI');
+        drawRoiBox(leftCheek, '볼 ROI');
+        drawRoiBox(rightCheek, '볼 ROI');
+
+        // Green 채널 평균 추출 (rPPG 핵심 신호)
+        const g1 = getAverageGreen(forehead);
+        const g2 = getAverageGreen(leftCheek);
+        const g3 = getAverageGreen(rightCheek);
+        const avgGreen = (g1 * 0.5 + g2 * 0.25 + g3 * 0.25);
+
+        processSignal(avgGreen);
+
+        statusDot.classList.add('active');
+        if (!isMeasuring) {
+          statusLabel.textContent = '얼굴 인식 완료! 측정 시작 버튼을 누르세요';
+          qualityText.textContent = '신호 양호 (움직이지 마세요)';
+          qualityText.style.color = '#10b981';
+        }
+      } else {
+        faceDetected = false;
+        statusDot.classList.remove('active');
+        statusLabel.textContent = '얼굴을 카메라 정면에 맞춰주세요';
+        qualityText.textContent = '얼굴 미감지';
+        qualityText.style.color = '#ef4444';
+      }
+
+      outCtx.restore();
+      drawWaveform();
+    }
+
+    function drawRoiBox(roi, label) {
+      outCtx.strokeStyle = '#10b981';
+      outCtx.lineWidth = 2.5;
+      outCtx.setLineDash([5, 3]);
+      outCtx.strokeRect(roi.x, roi.y, roi.w, roi.h);
+      outCtx.setLineDash([]);
+      outCtx.fillStyle = 'rgba(16, 185, 129, 0.18)';
+      outCtx.fillRect(roi.x, roi.y, roi.w, roi.h);
+    }
+
+    function getAverageGreen(roi) {
+      const rx = Math.max(0, Math.floor(roi.x));
+      const ry = Math.max(0, Math.floor(roi.y));
+      const rw = Math.max(1, Math.floor(roi.w));
+      const rh = Math.max(1, Math.floor(roi.h));
+      const imgData = procCtx.getImageData(rx, ry, rw, rh).data;
+
+      let greenSum = 0;
+      let count = 0;
+      for (let i = 0; i < imgData.length; i += 4) {
+        // rPPG에서는 혈액(헤모글로빈) 흡수율이 가장 민감한 Green 채널을 주로 활용
+        greenSum += imgData[i + 1];
+        count++;
+      }
+      return count > 0 ? greenSum / count : 0;
+    }
+
+    function processSignal(rawGreen) {
+      const now = performance.now();
+      signalBuffer.push({ time: now, value: rawGreen });
+
+      // 최근 8초 데이터만 유지
+      while (signalBuffer.length > 0 && now - signalBuffer[0].time > 8000) {
+        signalBuffer.shift();
+      }
+
+      if (signalBuffer.length < 30) return;
+
+      // 이동 평균 차분(Detrending)으로 조명 드리프트 제거
+      const windowSize = 15;
+      const detrended = [];
+      for (let i = windowSize; i < signalBuffer.length; i++) {
+        let localMean = 0;
+        for (let j = i - windowSize; j <= i; j++) {
+          localMean += signalBuffer[j].value;
+        }
+        localMean /= (windowSize + 1);
+        // 혈액량이 늘면 Green 반사량이 줄어드므로 부호 반전
+        detrended.push({
+          time: signalBuffer[i].time,
+          val: -(signalBuffer[i].value - localMean)
+        });
+      }
+
+      // 3점 스무딩 필터 적용
+      const smoothed = [];
+      for (let i = 1; i < detrended.length - 1; i++) {
+        const avg = (detrended[i - 1].val + detrended[i].val * 2 + detrended[i + 1].val) / 4;
+        smoothed.push({ time: detrended[i].time, val: avg });
+      }
+
+      if (smoothed.length > 0) {
+        const latestVal = smoothed[smoothed.length - 1].val;
+        waveDisplayBuffer.push(latestVal);
+        waveDisplayBuffer.shift();
+      }
+
+      // 측정 중일 때 BPM 계산 및 타이머 업데이트
+      if (isMeasuring) {
+        const elapsed = now - measureStartTime;
+        const progress = Math.min(100, (elapsed / MEASURE_DURATION) * 100);
+        progressBar.style.width = `${progress}%`;
+        timerText.textContent = `${Math.min(15, Math.floor(elapsed / 1000))} / 15초`;
+        statusLabel.textContent = '스캔 중... 말하거나 움직이지 마세요!';
+
+        const estimatedBpm = estimateBPMFromPeaks(smoothed);
+        if (estimatedBpm && estimatedBpm >= 50 && estimatedBpm <= 165) {
+          bpmHistory.push(estimatedBpm);
+          const avgBpm = Math.round(bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length);
+          bpmDisplay.textContent = avgBpm;
+        }
+
+        if (elapsed >= MEASURE_DURATION) {
+          finishMeasurement();
+        }
+      }
+    }
+
+    function estimateBPMFromPeaks(data) {
+      if (data.length < 40) return null;
+
+      // 표준편차 기반 동적 임계값 설정
+      const vals = data.map(d => d.val);
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const std = Math.sqrt(vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / vals.length);
+      if (std < 0.02) return null; // 신호 변화가 너무 작음
+
+      const peaks = [];
+      const minPeakDistanceMs = 350; // 최대 ~170 BPM 제한
+
+      for (let i = 2; i < data.length - 2; i++) {
+        const curr = data[i].val;
+        if (
+          curr > mean + std * 0.45 &&
+          curr > data[i - 1].val &&
+          curr > data[i - 2].val &&
+          curr >= data[i + 1].val &&
+          curr >= data[i + 2].val
+        ) {
+          if (peaks.length === 0 || data[i].time - peaks[peaks.length - 1] > minPeakDistanceMs) {
+            peaks.push(data[i].time);
+          }
+        }
+      }
+
+      if (peaks.length < 3) return null;
+
+      const intervals = [];
+      for (let i = 1; i < peaks.length; i++) {
+        intervals.push(peaks[i] - peaks[i - 1]);
+      }
+      const avgInterval = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+      return 60000 / avgInterval;
+    }
+
+    function drawWaveform() {
+      const w = waveCanvas.width;
+      const h = waveCanvas.height;
+      waveCtx.clearRect(0, 0, w, h);
+
+      // 배경 그리드 선
+      waveCtx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      waveCtx.lineWidth = 1;
+      for (let y = 20; y < h; y += 25) {
+        waveCtx.beginPath();
+        waveCtx.moveTo(0, y);
+        waveCtx.lineTo(w, y);
+        waveCtx.stroke();
+      }
+
+      // 파형 정규화
+      const maxAbs = Math.max(0.3, ...waveDisplayBuffer.map(v => Math.abs(v)));
+      waveCtx.strokeStyle = '#34d399';
+      waveCtx.lineWidth = 2.5;
+      waveCtx.beginPath();
+
+      const step = w / (waveDisplayBuffer.length - 1);
+      waveDisplayBuffer.forEach((val, idx) => {
+        const x = idx * step;
+        const norm = val / maxAbs;
+        const y = h / 2 - norm * (h * 0.38);
+        if (idx === 0) waveCtx.moveTo(x, y);
+        else waveCtx.lineTo(x, y);
+      });
+      waveCtx.stroke();
+    }
+
+    function finishMeasurement() {
+      isMeasuring = false;
+      startBtn.disabled = false;
+      startBtn.textContent = '▶ 다시 측정하기';
+      statusLabel.textContent = '측정이 완료되었습니다!';
+
+      const finalBpm = parseInt(bpmDisplay.textContent, 10);
+      feedbackBox.style.display = 'block';
+
+      if (isNaN(finalBpm)) {
+        bpmDisplay.textContent = '재측정';
+        feedbackBox.textContent = '⚠️ 측정 중 얼굴이 움직였거나 조명이 어두웠습니다. 화면을 바라보고 다시 측정해 보세요!';
+      } else if (finalBpm < 95) {
+        feedbackBox.textContent = `✅ 안정 상태 (${finalBpm} BPM): 현재 차분하고 편안한 심박수를 유지하고 있습니다.`;
+      } else if (finalBpm < 120) {
+        feedbackBox.textContent = `⚡ 약간 활성 상태 (${finalBpm} BPM): 긴장했거나 가벼운 움직임 직후의 심박수입니다.`;
+      } else {
+        feedbackBox.textContent = `🔥 운동 직후 상태 (${finalBpm} BPM): 스포마루나 피지컬 게임 직후처럼 심장이 활발히 뛰고 있습니다!`;
+      }
+    }
+
+    startBtn.addEventListener('click', () => {
+      if (!faceDetected) {
+        alert('먼저 카메라에 얼굴이 인식되도록 정면을 바라봐 주세요.');
+        return;
+      }
+      isMeasuring = true;
+      measureStartTime = performance.now();
+      signalBuffer = [];
+      bpmHistory = [];
+      bpmDisplay.textContent = '--';
+      feedbackBox.style.display = 'none';
+      progressBar.style.width = '0%';
+      startBtn.disabled = true;
+      startBtn.textContent = '⏳ AI 혈류 분석 중...';
+    });
+
+    resetBtn.addEventListener('click', () => {
+      isMeasuring = false;
+      signalBuffer = [];
+      bpmHistory = [];
+      bpmDisplay.textContent = '--';
+      timerText.textContent = '0 / 15초';
+      progressBar.style.width = '0%';
+      feedbackBox.style.display = 'none';
+      startBtn.disabled = false;
+      startBtn.textContent = '▶ 15초 심박수 측정 시작';
+    });
+  </script>
+</body>
+</html>
