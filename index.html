@@ -644,6 +644,112 @@
       color: #92400e;
     }
 
+    /* 1차~3차 측정 기록 비교 영역 */
+    .history-box {
+      margin-bottom: 12px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+
+    .history-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .history-title {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text-main);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .history-sub {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .history-slots {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .history-slot {
+      background: var(--surface);
+      border: 1px dashed #cbd5e1;
+      border-radius: 10px;
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: all 0.2s ease;
+    }
+
+    .history-slot.filled {
+      border-style: solid;
+      border-color: #bfdbfe;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.05);
+    }
+
+    .slot-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .slot-round {
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: var(--primary);
+      background: var(--primary-light);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    .history-slot:not(.filled) .slot-round {
+      background: #f1f5f9;
+      color: var(--text-muted);
+    }
+
+    .slot-diff {
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+
+    .slot-diff.up { color: var(--rose); }
+    .slot-diff.down { color: var(--emerald); }
+    .slot-diff.same { color: var(--text-muted); }
+
+    .slot-bpm {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--text-main);
+      margin-top: 2px;
+    }
+
+    .history-slot:not(.filled) .slot-bpm {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .slot-details {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--text-sub);
+      padding-top: 4px;
+      border-top: 1px solid #f1f5f9;
+    }
+
     /* 원리 설명 박스 */
     .principle-box {
       background: var(--surface-subtle);
@@ -785,6 +891,31 @@
       <!-- 종합 피드백 -->
       <div id="feedbackBox" class="result-feedback"></div>
 
+      <!-- 1차 ~ 3차 측정 기록 비교 -->
+      <div class="history-box">
+        <div class="history-header">
+          <span class="history-title">📋 측정 기록 비교 (1차 ~ 3차)</span>
+          <span class="history-sub">운동 전·후 변화 비교</span>
+        </div>
+        <div id="historySlots" class="history-slots">
+          <div class="history-slot">
+            <div class="slot-top"><span class="slot-round">1차</span></div>
+            <div class="slot-bpm num-font">-- BPM</div>
+            <div class="slot-details"><span>스트레스 --</span><span>회복 --</span></div>
+          </div>
+          <div class="history-slot">
+            <div class="slot-top"><span class="slot-round">2차</span></div>
+            <div class="slot-bpm num-font">-- BPM</div>
+            <div class="slot-details"><span>스트레스 --</span><span>회복 --</span></div>
+          </div>
+          <div class="history-slot">
+            <div class="slot-top"><span class="slot-round">3차</span></div>
+            <div class="slot-bpm num-font">-- BPM</div>
+            <div class="slot-details"><span>스트레스 --</span><span>회복 --</span></div>
+          </div>
+        </div>
+      </div>
+
       <!-- 실시간 파형 -->
       <div class="wave-box">
         <div class="wave-header">
@@ -841,6 +972,7 @@
     const recoveryDisplay = document.getElementById('recoveryDisplay');
     const recoveryTag = document.getElementById('recoveryTag');
     const recoveryBar = document.getElementById('recoveryBar');
+    const historySlots = document.getElementById('historySlots');
 
     let isMeasuring = false;
     let measureStartTime = 0;
@@ -853,6 +985,52 @@
     let bpmHistory = [];
     let stressHistory = [];
     let recoveryHistory = [];
+    let measurementRecords = []; // 최대 3회차(1차~3차) 측정 결과 저장
+
+    function renderMeasurementRecords() {
+      let html = '';
+      for (let i = 0; i < 3; i++) {
+        const rec = measurementRecords[i];
+        const prev = i > 0 ? measurementRecords[i - 1] : null;
+
+        if (rec) {
+          let diffBadge = '';
+          if (prev) {
+            const diff = rec.bpm - prev.bpm;
+            if (diff > 0) {
+              diffBadge = `<span class="slot-diff up num-font">+${diff} BPM</span>`;
+            } else if (diff < 0) {
+              diffBadge = `<span class="slot-diff down num-font">${diff} BPM</span>`;
+            } else {
+              diffBadge = `<span class="slot-diff same num-font">변동없음</span>`;
+            }
+          }
+
+          html += `
+            <div class="history-slot filled">
+              <div class="slot-top">
+                <span class="slot-round">${i + 1}차</span>
+                ${diffBadge}
+              </div>
+              <div class="slot-bpm num-font">${rec.bpm} BPM</div>
+              <div class="slot-details num-font">
+                <span>스트레스 ${rec.stress}</span>
+                <span>회복 ${rec.recovery}</span>
+              </div>
+            </div>
+          `;
+        } else {
+          html += `
+            <div class="history-slot">
+              <div class="slot-top"><span class="slot-round">${i + 1}차</span></div>
+              <div class="slot-bpm num-font">-- BPM</div>
+              <div class="slot-details"><span>스트레스 --</span><span>회복 --</span></div>
+            </div>
+          `;
+        }
+      }
+      historySlots.innerHTML = html;
+    }
 
     function showNotice(msg) {
       toastNotice.textContent = msg;
@@ -1321,19 +1499,19 @@
         return;
       }
 
-      feedbackBox.className = 'result-feedback';
-      let summary = `📊 30초 정밀 분석 결과: 심박수 ${finalBpm} BPM · 스트레스 ${finalStress}점 · 회복력 ${finalRecovery}점 — `;
-
-      if (finalStress >= 68) {
-        feedbackBox.className = 'result-feedback warn';
-        summary += '현재 교감신경이 활성화되어 긴장도가 다소 높은 상태입니다. 1분간 천천히 심호흡을 해보세요.';
-      } else if (finalRecovery >= 68 && finalBpm < 95) {
-        summary += '자율신경 균형이 안정적이며 신체 회복력과 컨디션이 매우 좋은 상태입니다!';
-      } else if (finalBpm >= 110) {
-        summary += '활동 직후처럼 심박수가 활발히 뛰고 있습니다. 잠시 휴식을 취하며 심박 변화를 관찰해 보세요.';
-      } else {
-        summary += '일상 활동에 적합한 안정적인 생체 리듬을 유지하고 있습니다.';
+      // 1차 ~ 3차 측정 기록에 추가 (3개 초과 시 가장 오래된 기록을 밀어내고 최신 3개 유지)
+      if (measurementRecords.length >= 3) {
+        measurementRecords.shift();
       }
+      measurementRecords.push({
+        bpm: finalBpm,
+        stress: isNaN(finalStress) ? 0 : finalStress,
+        recovery: isNaN(finalRecovery) ? 0 : finalRecovery
+      });
+      renderMeasurementRecords();
+
+      feedbackBox.className = 'result-feedback';
+      let summary = `📊 ${measurementRecords.length}차 정밀 분석 결과: 심박수 ${finalBpm} BPM · 스트레스 ${finalStress}점 · 회복력 ${finalRecovery}점 — `;
 
       feedbackBox.textContent = summary;
     }
@@ -1349,6 +1527,8 @@
       bpmHistory = [];
       stressHistory = [];
       recoveryHistory = [];
+      measurementRecords = [];
+      renderMeasurementRecords();
 
       bpmDisplay.textContent = '--';
       hrvSubText.textContent = 'HRV 정밀 분석 중...';
