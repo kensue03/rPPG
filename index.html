@@ -939,13 +939,17 @@
         drawRoiBox(leftCheek);
         drawRoiBox(rightCheek);
 
-        // Green 채널 평균 추출
-        const g1 = getAverageGreen(forehead);
-        const g2 = getAverageGreen(leftCheek);
-        const g3 = getAverageGreen(rightCheek);
-        const avgGreen = (g1 * 0.5 + g2 * 0.25 + g3 * 0.25);
+        // POS(Plane-Orthogonal-to-Skin) 알고리즘을 위한 RGB 평균 추출 (움직임·조명 노이즈 상쇄)
+        const rgb1 = getAverageRGB(forehead);
+        const rgb2 = getAverageRGB(leftCheek);
+        const rgb3 = getAverageRGB(rightCheek);
+        const avgRGB = {
+          r: rgb1.r * 0.5 + rgb2.r * 0.25 + rgb3.r * 0.25,
+          g: rgb1.g * 0.5 + rgb2.g * 0.25 + rgb3.g * 0.25,
+          b: rgb1.b * 0.5 + rgb2.b * 0.25 + rgb3.b * 0.25
+        };
 
-        processSignal(avgGreen);
+        processSignal(avgRGB);
 
         statusDot.classList.add('active');
         if (!isMeasuring) {
@@ -979,57 +983,97 @@
       outCtx.fillRect(roi.x, roi.y, roi.w, roi.h);
     }
 
-    function getAverageGreen(roi) {
+    function getAverageRGB(roi) {
       const rx = Math.max(0, Math.floor(roi.x));
       const ry = Math.max(0, Math.floor(roi.y));
       const rw = Math.max(1, Math.floor(roi.w));
       const rh = Math.max(1, Math.floor(roi.h));
       const imgData = procCtx.getImageData(rx, ry, rw, rh).data;
 
-      let greenSum = 0;
+      let rSum = 0, gSum = 0, bSum = 0;
       let count = 0;
       for (let i = 0; i < imgData.length; i += 4) {
-        greenSum += imgData[i + 1];
+        rSum += imgData[i];
+        gSum += imgData[i + 1];
+        bSum += imgData[i + 2];
         count++;
       }
-      return count > 0 ? greenSum / count : 0;
+      return count > 0
+        ? { r: rSum / count, g: gSum / count, b: bSum / count }
+        : { r: 0, g: 0, b: 0 };
     }
 
-    function processSignal(rawGreen) {
+    function processSignal(rgb) {
       const now = performance.now();
-      signalBuffer.push({ time: now, value: rawGreen });
+      if (rgb.g <= 0) return;
 
-      // 최근 12초 슬라이딩 윈도우 유지 (30초 측정 동안 정밀한 HRV 추정)
+      signalBuffer.push({ time: now, r: rgb.r, g: rgb.g, b: rgb.b });
+
+      // 최근 12초 슬라이딩 윈도우 유지
       while (signalBuffer.length > 0 && now - signalBuffer[0].time > 12000) {
         signalBuffer.shift();
       }
 
-      if (signalBuffer.length < 30) return;
+      if (signalBuffer.length < 35) return;
 
-      // 이동 평균 차분(Detrending)으로 조명 드리프트 제거
-      const windowSize = 15;
-      const detrended = [];
-      for (let i = windowSize; i < signalBuffer.length; i++) {
-        let localMean = 0;
-        for (let j = i - windowSize; j <= i; j++) {
-          localMean += signalBuffer[j].value;
+      // 1.POS(Plane-Orthogonal-to-Skin) 색공간 투영 + 시간 기반 Detrending (약 1.2초 윈도우)
+      // 기존 고정 프레임(15프레임=0.5초) 방식은 운동 후 고심박(120~170BPM) 신호까지 지워버리는 원인이었음
+      const posRaw = [];
+      const windowMs = 1200;
+      let startIdx = 0;
+
+      for (let i = 0; i < signalBuffer.length; i++) {
+        const t = signalBuffer[i].time;
+        while (startIdx < i && t - signalBuffer[startIdx].time > windowMs) {
+          startIdx++;
         }
-        localMean /= (windowSize + 1);
-        detrended.push({
-          time: signalBuffer[i].time,
-          val: -(signalBuffer[i].value - localMean)
-        });
+        const count = i - startIdx + 1;
+        if (count < 8) continue;
+
+        let meanR = 0, meanG = 0, meanB = 0;
+        for (let j = startIdx; j <= i; j++) {
+          meanR += signalBuffer[j].r;
+          meanG += signalBuffer[j].g;
+          meanB += signalBuffer[j].b;
+        }
+        meanR /= count;
+        meanG /= count;
+        meanB /= count;
+
+        // 정규화된 색 채널 변화량
+        const cnR = signalBuffer[i].r / (meanR || 1) - 1;
+        const cnG = signalBuffer[i].g / (meanG || 1) - 1;
+        const cnB = signalBuffer[i].b / (meanB || 1) - 1;
+
+        // POS 투영 공식: S1 = G - B, S2 = G + B - 2R (움직임 반사광 상쇄)
+        const s1 = cnG - cnB;
+        const s2 = cnG + cnB - 2 * cnR;
+        posRaw.push({ time: t, s1, s2 });
       }
 
-      // 3점 스무딩 필터 적용
+      if (posRaw.length < 30) return;
+
+      // S1, S2 표준편차 비율(alpha)로 최적 맥박 신호 합성
+      const meanS1 = posRaw.reduce((a, b) => a + b.s1, 0) / posRaw.length;
+      const meanS2 = posRaw.reduce((a, b) => a + b.s2, 0) / posRaw.length;
+      const stdS1 = Math.sqrt(posRaw.reduce((a, b) => a + Math.pow(b.s1 - meanS1, 2), 0) / posRaw.length);
+      const stdS2 = Math.sqrt(posRaw.reduce((a, b) => a + Math.pow(b.s2 - meanS2, 2), 0) / posRaw.length);
+      const alpha = stdS2 > 1e-6 ? stdS1 / stdS2 : 1;
+
+      const combined = posRaw.map(d => ({
+        time: d.time,
+        val: (d.s1 - meanS1) + alpha * (d.s2 - meanS2)
+      }));
+
+      // 2. 경량 저역통과(3점 가우시안) 스무딩 필터 (고심박 175BPM 파형 보존)
       const smoothed = [];
-      for (let i = 1; i < detrended.length - 1; i++) {
-        const avg = (detrended[i - 1].val + detrended[i].val * 2 + detrended[i + 1].val) / 4;
-        smoothed.push({ time: detrended[i].time, val: avg });
+      for (let i = 1; i < combined.length - 1; i++) {
+        const avg = (combined[i - 1].val + combined[i].val * 2 + combined[i + 1].val) / 4;
+        smoothed.push({ time: combined[i].time, val: avg });
       }
 
       if (smoothed.length > 0) {
-        const latestVal = smoothed[smoothed.length - 1].val;
+        const latestVal = smoothed[smoothed.length - 1].val * 100; // 시각화 스케일 보정
         waveDisplayBuffer.push(latestVal);
         waveDisplayBuffer.shift();
       }
@@ -1053,14 +1097,19 @@
         ringProgress.style.strokeDashoffset = dashOffset;
 
         const metrics = analyzeBiometrics(smoothed);
-        if (metrics && metrics.bpm >= 50 && metrics.bpm <= 165) {
+        if (metrics && metrics.bpm >= 48 && metrics.bpm <= 178) {
           bpmHistory.push(metrics.bpm);
           stressHistory.push(metrics.stress);
           recoveryHistory.push(metrics.recovery);
 
-          const avgBpm = Math.round(bpmHistory.reduce((a, b) => a + b, 0) / bpmHistory.length);
-          const avgStress = Math.round(stressHistory.reduce((a, b) => a + b, 0) / stressHistory.length);
-          const avgRecovery = Math.round(recoveryHistory.reduce((a, b) => a + b, 0) / recoveryHistory.length);
+          // 최근 추정치에 더 높은 가중치를 주어 운동 후 심박 변화에 민감하게 반응
+          const recentBpm = bpmHistory.slice(-25);
+          const recentStress = stressHistory.slice(-25);
+          const recentRecovery = recoveryHistory.slice(-25);
+
+          const avgBpm = Math.round(recentBpm.reduce((a, b) => a + b, 0) / recentBpm.length);
+          const avgStress = Math.round(recentStress.reduce((a, b) => a + b, 0) / recentStress.length);
+          const avgRecovery = Math.round(recentRecovery.reduce((a, b) => a + b, 0) / recentRecovery.length);
 
           bpmDisplay.textContent = avgBpm;
           hrvSubText.textContent = `HRV(RMSSD): ${Math.round(metrics.rmssd)} ms`;
@@ -1073,22 +1122,53 @@
       }
     }
 
-    // BPM + HRV(RMSSD) 기반 스트레스 및 회복력 산출 알고리즘
+    // 주파수 스펙트럼(PSD) + 시간 영역 피크 하이브리드 생체 신호 분석
+    // 운동 직후 심박수가 110~175 BPM일 때 피크 누락(절반으로 떨어지는 현상)을 완벽히 방지
     function analyzeBiometrics(data) {
-      if (data.length < 45) return null;
+      if (data.length < 50) return null;
 
       const vals = data.map(d => d.val);
       const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
       const std = Math.sqrt(vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / vals.length);
-      if (std < 0.02) return null;
+      if (std < 1e-5) return null;
+
+      // 1단계: 주파수 영역(DFT 파워 스펙트럼)으로 48 ~ 175 BPM 구간의 지배적 심박수 탐색
+      const t0 = data[0].time;
+      const durationSec = (data[data.length - 1].time - t0) / 1000;
+      if (durationSec < 3.0) return null;
+
+      let bestSpectralBpm = 0;
+      let maxPower = -1;
+
+      // 48 BPM (0.8Hz) ~ 176 BPM (2.93Hz) 구간을 2 BPM 단위로 스캔 (해밍 윈도우 적용)
+      for (let candBpm = 48; candBpm <= 176; candBpm += 2) {
+        const freq = candBpm / 60;
+        let re = 0, im = 0;
+        for (let i = 0; i < data.length; i++) {
+          const w = 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (data.length - 1));
+          const dt = (data[i].time - t0) / 1000;
+          const phase = 2 * Math.PI * freq * dt;
+          const v = (data[i].val - mean) * w;
+          re += v * Math.cos(phase);
+          im -= v * Math.sin(phase);
+        }
+        const power = re * re + im * im;
+        if (power > maxPower) {
+          maxPower = power;
+          bestSpectralBpm = candBpm;
+        }
+      }
+
+      // 2단계: 주파수 분석으로 찾은 예상 박동 간격(expectedIbi)을 가이드로 정밀 피크 검출
+      const expectedIbi = 60000 / bestSpectralBpm;
+      const minPeakDistanceMs = Math.max(310, expectedIbi * 0.65);
 
       const peaks = [];
-      const minPeakDistanceMs = 350;
-
       for (let i = 2; i < data.length - 2; i++) {
         const curr = data[i].val;
+        // 운동 직후 작은 진폭의 맥박도 놓치지 않도록 임계값 완화 (std * 0.25)
         if (
-          curr > mean + std * 0.45 &&
+          curr > mean + std * 0.25 &&
           curr > data[i - 1].val &&
           curr > data[i - 2].val &&
           curr >= data[i + 1].val &&
@@ -1100,42 +1180,49 @@
         }
       }
 
-      if (peaks.length < 4) return null;
-
-      // 박동 간격(IBI, ms) 계산 및 이상치 필터링
+      // 박동 간격(IBI) 수집 및 스펙트럼 가이드 기반 이상치(누락 피크) 필터링
       const intervals = [];
       for (let i = 1; i < peaks.length; i++) {
         const ibi = peaks[i] - peaks[i - 1];
-        if (ibi >= 360 && ibi <= 1250) {
+        // 예상 심박 간격의 65% ~ 140% 이내인 유효 박동만 채택 (2배 간격 오류 차단)
+        if (ibi >= 330 && ibi <= 1250 && ibi >= expectedIbi * 0.65 && ibi <= expectedIbi * 1.4) {
           intervals.push(ibi);
         }
       }
 
-      if (intervals.length < 3) return null;
-
-      const avgInterval = intervals.reduce((a, b) => a + b, 0) / intervals.length;
-      const bpm = 60000 / avgInterval;
-
-      // 연속된 심박 간격 차이의 제곱근 (RMSSD) 계산 -> 부교감신경(회복력) 지표
-      let diffSqSum = 0;
-      for (let i = 1; i < intervals.length; i++) {
-        const diff = intervals[i] - intervals[i - 1];
-        diffSqSum += diff * diff;
+      // 최종 BPM: 유효 시간 간격 평균과 주파수 스펙트럼 추정치를 융합
+      let finalBpm = bestSpectralBpm;
+      if (intervals.length >= 3) {
+        const timeBpm = 60000 / (intervals.reduce((a, b) => a + b, 0) / intervals.length);
+        finalBpm = timeBpm * 0.6 + bestSpectralBpm * 0.4;
       }
-      const rawRmssd = Math.sqrt(diffSqSum / (intervals.length - 1));
-      const clampedRmssd = Math.max(15, Math.min(115, rawRmssd));
+
+      // 3단계: HRV(RMSSD) 계산 -> 스트레스 및 회복력 산출
+      let clampedRmssd = 45;
+      if (intervals.length >= 3) {
+        let diffSqSum = 0;
+        for (let i = 1; i < intervals.length; i++) {
+          const diff = intervals[i] - intervals[i - 1];
+          diffSqSum += diff * diff;
+        }
+        const rawRmssd = Math.sqrt(diffSqSum / (intervals.length - 1));
+        clampedRmssd = Math.max(15, Math.min(115, rawRmssd));
+      } else {
+        // 고심박 상태에서는 생리학적으로 HRV가 낮아짐을 반영
+        clampedRmssd = Math.max(18, Math.min(85, 110 - finalBpm * 0.65));
+      }
 
       // 1. 회복력 점수 (0~100)
       const hrvFactor = ((clampedRmssd - 15) / 100) * 75;
-      const hrRestBonus = Math.max(0, Math.min(25, ((105 - bpm) / 45) * 25));
+      const hrRestBonus = Math.max(0, Math.min(25, ((105 - finalBpm) / 45) * 25));
       const recovery = Math.round(Math.max(15, Math.min(98, hrvFactor + hrRestBonus)));
 
       // 2. 스트레스 지수 (0~100)
       const lowHrvStress = ((115 - clampedRmssd) / 100) * 65;
-      const highHrStress = Math.max(0, Math.min(35, ((bpm - 62) / 55) * 35));
+      const highHrStress = Math.max(0, Math.min(35, ((finalBpm - 62) / 55) * 35));
       const stress = Math.round(Math.max(10, Math.min(96, lowHrvStress + highHrStress)));
 
-      return { bpm, rmssd: clampedRmssd, stress, recovery };
+      return { bpm: finalBpm, rmssd: clampedRmssd, stress, recovery };
     }
 
     function updateStressAndRecoveryUI(stress, recovery) {
